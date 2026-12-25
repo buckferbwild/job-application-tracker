@@ -116,9 +116,23 @@ h1 em {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.controls:last-of-type {
   margin-bottom: 8px;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--rule);
+}
+
+.controls-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  width: 76px;
 }
 
 .filter-btn {
@@ -190,6 +204,13 @@ h1 em {
   color: var(--ink-soft);
 }
 
+.app-industry {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--accent);
+  margin-top: 4px;
+}
+
 .app-location {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.72rem;
@@ -235,6 +256,7 @@ footer {
 
 @media (max-width: 700px) {
   .container { padding: 40px 20px 60px; }
+  .controls-label { width: 100%; }
   .app-row {
     grid-template-columns: 1fr auto;
     gap: 10px 16px;
@@ -256,13 +278,25 @@ footer {
 
   <section class="stats" id="stats"></section>
 
-  <div class="controls" id="controls">
-    <button class="filter-btn active" data-filter="all">All</button>
-    <button class="filter-btn" data-filter="applied">Applied</button>
-    <button class="filter-btn" data-filter="interviewing">Interviewing</button>
-    <button class="filter-btn" data-filter="offer">Offer</button>
-    <button class="filter-btn" data-filter="rejected">Rejected</button>
-    <button class="filter-btn" data-filter="ghosted">Ghosted</button>
+  <div class="controls" id="status-controls" role="group" aria-label="Filter by status">
+    <span class="controls-label">Status</span>
+    <button class="filter-btn active" data-filter="all" aria-pressed="true">All</button>
+    <button class="filter-btn" data-filter="applied" aria-pressed="false">Applied</button>
+    <button class="filter-btn" data-filter="interviewing" aria-pressed="false">Interviewing</button>
+    <button class="filter-btn" data-filter="offer" aria-pressed="false">Offer</button>
+    <button class="filter-btn" data-filter="rejected" aria-pressed="false">Rejected</button>
+    <button class="filter-btn" data-filter="ghosted" aria-pressed="false">Ghosted</button>
+  </div>
+
+  <div class="controls" id="industry-controls" role="group" aria-label="Filter by focus">
+    <span class="controls-label">Focus</span>
+    <button class="filter-btn active" data-filter="all" aria-pressed="true">All</button>
+    <button class="filter-btn" data-filter="solutions" aria-pressed="false">Solutions / Strategy</button>
+    <button class="filter-btn" data-filter="ai-ops" aria-pressed="false">AI-Ops</button>
+    <button class="filter-btn" data-filter="sports-tech" aria-pressed="false">Sports-Tech</button>
+    <button class="filter-btn" data-filter="ts" aria-pressed="false">T&amp;S</button>
+    <button class="filter-btn" data-filter="fintech" aria-pressed="false">Fintech</button>
+    <button class="filter-btn" data-filter="other" aria-pressed="false">Other</button>
   </div>
 
   <ul class="applications-list" id="list"></ul>
@@ -274,7 +308,22 @@ footer {
 
 <script>
 let allApps = [];
-let currentFilter = 'all';
+const filters = { status: 'all', industry: 'all' };
+
+// Values allowed in the "industry" field of applications.json.
+// Anything missing or unrecognized is treated as Other.
+const INDUSTRIES = {
+  'solutions': 'Solutions / Strategy',
+  'ai-ops': 'AI-Ops',
+  'sports-tech': 'Sports-Tech',
+  'ts': 'T&S',
+  'fintech': 'Fintech',
+  'other': 'Other'
+};
+
+function industryOf(app) {
+  return Object.hasOwn(INDUSTRIES, app.industry) ? app.industry : 'other';
+}
 
 async function load() {
   try {
@@ -311,7 +360,9 @@ function renderStats() {
 }
 
 function renderList() {
-  const filtered = currentFilter === 'all' ? allApps : allApps.filter(a => a.status === currentFilter);
+  const filtered = allApps.filter(a =>
+    (filters.status === 'all' || a.status === filters.status) &&
+    (filters.industry === 'all' || industryOf(a) === filters.industry));
   const list = document.getElementById('list');
 
   if (filtered.length === 0) {
@@ -320,17 +371,21 @@ function renderList() {
   }
 
   list.innerHTML = filtered.map(app => {
-    const d = new Date(app.date);
+    // Noon local time, so the date doesn't shift back a day in US time zones.
+    const d = new Date(app.date + 'T12:00:00');
     const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const name = app.url
       ? `<a href="${app.url}" target="_blank" rel="noopener">${escape(app.company)}</a>`
       : escape(app.company);
+    const industry = industryOf(app);
+    const tag = industry === 'other' ? '' : `<div class="app-industry">${escape(INDUSTRIES[industry])}</div>`;
     return `
       <li class="app-row">
         <div class="app-date">${dateStr}</div>
         <div class="app-main">
           <h3>${name}</h3>
           <div class="app-role">${escape(app.role || '')}</div>
+          ${tag}
         </div>
         <div class="app-location">${escape(app.location || '')}</div>
         <div class="status-pill status-${app.status}">${app.status}</div>
@@ -344,13 +399,22 @@ function escape(s) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-document.getElementById('controls').addEventListener('click', e => {
-  if (!e.target.classList.contains('filter-btn')) return;
-  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-  e.target.classList.add('active');
-  currentFilter = e.target.dataset.filter;
-  renderList();
-});
+function wireFilters(id, key) {
+  const group = document.getElementById(id);
+  group.addEventListener('click', e => {
+    if (!e.target.classList.contains('filter-btn')) return;
+    group.querySelectorAll('.filter-btn').forEach(b => {
+      const on = b === e.target;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    filters[key] = e.target.dataset.filter;
+    renderList();
+  });
+}
+
+wireFilters('status-controls', 'status');
+wireFilters('industry-controls', 'industry');
 
 load();
 </script>
